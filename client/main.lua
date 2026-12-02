@@ -1,349 +1,225 @@
--- Variables
-local QBCore = exports['qb-core']:GetCoreObject({ 'Functions' })
-local PlayerData = QBCore.Functions.GetPlayerData()
-local route = 1
-local max = #Config.NPCLocations.Locations
-local busBlip = nil
+-- The bus job: take a bus at the depot and drive the route. The server knows which stop is next, checks you're
+-- there in your bus and pays; this side draws the route, the stop prompt and the passengers.
 
-local NpcData = {
-    Active = false,
-    CurrentNpc = nil,
-    LastNpc = nil,
-    CurrentDeliver = nil,
-    LastDeliver = nil,
-    Npc = nil,
-    NpcBlip = nil,
-    DeliveryBlip = nil,
-    NpcTaken = false,
-    NpcDelivered = false,
-    CountDown = 180
-}
+local PlayerJob = {}
+local onDuty = false
+local depotBlip = nil
 
-local BusData = {
-    Active = false,
-}
-
--- Functions
-local function resetNpcTask()
-    NpcData = {
-        Active = false,
-        CurrentNpc = nil,
-        LastNpc = nil,
-        CurrentDeliver = nil,
-        LastDeliver = nil,
-        Npc = nil,
-        NpcBlip = nil,
-        DeliveryBlip = nil,
-        NpcTaken = false,
-        NpcDelivered = false,
-    }
-end
+local function isDriver() return PlayerJob and PlayerJob.name == Config.Job end
 
 local function updateBlip()
-    if PlayerData?.job?.name == "bus" then
-        busBlip = AddBlipForCoord(Config.Location)
-        SetBlipSprite(busBlip, 513)
-        SetBlipDisplay(busBlip, 4)
-        SetBlipScale(busBlip, 0.6)
-        SetBlipAsShortRange(busBlip, true)
-        SetBlipColour(busBlip, 49)
-        BeginTextCommandSetBlipName("STRING")
-        AddTextComponentSubstringPlayerName(Lang:t('info.bus_depot'))
-        EndTextCommandSetBlipName(busBlip)
-    elseif busBlip ~= nil then
-        RemoveBlip(busBlip)
+    if isDriver() and not depotBlip then
+        depotBlip = Util.MapBlip(Config.Location, 513, 49, Lang:t('info.bus_depot'))
+    elseif not isDriver() and depotBlip then
+        Util.RemoveBlip(depotBlip)
+        depotBlip = nil
     end
 end
 
-local function whitelistedVehicle()
-    local ped = PlayerPedId()
-    local veh = GetEntityModel(GetVehiclePedIsIn(ped))
-    local retval = false
-
-    for i = 1, #Config.AllowedVehicles, 1 do
-        if veh == Config.AllowedVehicles[i].model then
-            retval = true
-        end
-    end
-
-    if veh == `dynasty` then
-        retval = true
-    end
-
-    return retval
-end
-
-local function nextStop()
-    if route <= (max - 1) then
-        route = route + 1
-    else
-        route = 1
-    end
-end
-
-local function GetDeliveryLocation()
-    nextStop()
-    if NpcData.DeliveryBlip ~= nil then
-        RemoveBlip(NpcData.DeliveryBlip)
-    end
-    NpcData.DeliveryBlip = AddBlipForCoord(Config.NPCLocations.Locations[route].x, Config.NPCLocations.Locations[route].y, Config.NPCLocations.Locations[route].z)
-    SetBlipColour(NpcData.DeliveryBlip, 3)
-    SetBlipRoute(NpcData.DeliveryBlip, true)
-    SetBlipRouteColour(NpcData.DeliveryBlip, 3)
-    NpcData.LastDeliver = route
-    local inRange = false
-    local PolyZone = CircleZone:Create(vector3(Config.NPCLocations.Locations[route].x,
-        Config.NPCLocations.Locations[route].y, Config.NPCLocations.Locations[route].z), 5, {
-        name = "busjobdeliver",
-        useZ = true,
-        -- debugPoly=true
-    })
-    PolyZone:onPlayerInOut(function(isPointInside)
-        if isPointInside then
-            inRange = true
-            exports["qb-core"]:DrawText(Lang:t('info.busstop_text'), 'rgb(220, 20, 60)')
-            CreateThread(function()
-                repeat
-                    Wait(0)
-                    if IsControlJustPressed(0, 38) then
-                        local ped = PlayerPedId()
-                        local veh = GetVehiclePedIsIn(ped, 0)
-                        TaskLeaveVehicle(NpcData.Npc, veh, 0)
-                        SetEntityAsMissionEntity(NpcData.Npc, false, true)
-                        SetEntityAsNoLongerNeeded(NpcData.Npc)
-                        local targetCoords = Config.NPCLocations.Locations[NpcData.LastNpc]
-                        TaskGoStraightToCoord(NpcData.Npc, targetCoords.x, targetCoords.y, targetCoords.z, 1.0, -1, 0.0, 0.0)
-                        QBCore.Functions.Notify(Lang:t('success.dropped_off'), 'success')
-                        if NpcData.DeliveryBlip ~= nil then
-                            RemoveBlip(NpcData.DeliveryBlip)
-                        end
-                        local RemovePed = function(pped)
-                            SetTimeout(60000, function()
-                                DeletePed(pped)
-                            end)
-                        end
-                        RemovePed(NpcData.Npc)
-                        resetNpcTask()
-                        nextStop()
-                        TriggerEvent('qb-busjob:client:DoBusNpc')
-                        exports["qb-core"]:HideText()
-                        PolyZone:destroy()
-                        break
-                    end
-                until not inRange
-            end)
-        else
-            exports["qb-core"]:HideText()
-            inRange = false
-        end
-    end)
-end
-
-local function closeMenuFull()
-    exports['qb-menu']:closeMenu()
-end
-
--- Old Menu Code (being removed)
-local function busGarage()
-    local vehicleMenu = {
-        {
-            header = Lang:t('menu.bus_header'),
-            isMenuHeader = true
-        }
-    }
-    for _, v in pairs(Config.AllowedVehicles) do
-        vehicleMenu[#vehicleMenu + 1] = {
-            header = v.label,
-            params = {
-                event = "qb-busjob:client:TakeVehicle",
-                args = {
-                    model = v.model
-                }
-            }
-        }
-    end
-    vehicleMenu[#vehicleMenu + 1] = {
-        header = Lang:t('menu.bus_close'),
-        params = {
-            event = "qb-menu:client:closeMenu"
-        }
-    }
-    exports['qb-menu']:openMenu(vehicleMenu)
-end
-
-RegisterNetEvent("qb-busjob:client:TakeVehicle", function(data)
-    local coords = Config.Location
-    if (BusData.Active) then
-        QBCore.Functions.Notify(Lang:t('error.one_bus_active'), 'error')
-        return
-    else
-        QBCore.Functions.TriggerCallback('QBCore:Server:SpawnVehicle', function(netId)
-            local veh = NetToVeh(netId)
-            SetVehicleNumberPlateText(veh, Lang:t('info.bus_plate') .. tostring(math.random(1000, 9999)))
-            exports['LegacyFuel']:SetFuel(veh, 100.0)
-            closeMenuFull()
-            TaskWarpPedIntoVehicle(PlayerPedId(), veh, -1)
-            TriggerEvent("vehiclekeys:client:SetOwner", QBCore.Functions.GetPlate(veh))
-            SetVehicleEngineOn(veh, true, true)
-        end, data.model, coords, true)
-        Wait(1000)
-        TriggerEvent('qb-busjob:client:DoBusNpc')
-    end
-end)
-
--- Events
-AddEventHandler('onResourceStart', function(resourceName)
-    -- handles script restarts
-    if GetCurrentResourceName() == resourceName then
-        updateBlip()
-    end
-end)
-
-RegisterNetEvent('QBCore:Client:OnPlayerLoaded', function()
-    PlayerData = QBCore.Functions.GetPlayerData()
+local function setJob(job)
+    PlayerJob = job or {}
+    onDuty = PlayerJob.onduty == true
     updateBlip()
+end
+
+RegisterNetEvent('Vanta:Client:OnPlayerLoaded', function() SetTimeout(1000, function() setJob((Core.Functions.GetPlayerData() or {}).job) end) end)
+RegisterNetEvent('Vanta:Client:OnJobUpdate', setJob)
+RegisterNetEvent('Vanta:Client:SetDuty', function(duty) onDuty = duty == true end)
+RegisterNetEvent('Vanta:Client:OnPlayerUpdated', function(key, val)
+    if key == 'job' then setJob(val) elseif key == 'all' and val then setJob(val.job) end
+end)
+AddEventHandler('onClientResourceStart', function(resource)
+    if resource == GetCurrentResourceName() and LocalPlayer.state.isLoggedIn then setJob((Core.Functions.GetPlayerData() or {}).job) end
 end)
 
-RegisterNetEvent('QBCore:Client:OnPlayerUnload', function()
-    PlayerData = {}
-end)
-
-RegisterNetEvent('QBCore:Client:OnPlayerUpdated', function(key, val)
-    if key == 'job' then
-        local JobInfo = val
-        PlayerData.job = JobInfo
-        updateBlip()
-    elseif key == 'all' then
-        local JobInfo = val.job
-        PlayerData.job = JobInfo
-        updateBlip()
+local function inBus()
+    local ped = PlayerPedId()
+    local veh = GetVehiclePedIsIn(ped, false)
+    if veh == 0 or GetPedInVehicleSeat(veh, -1) ~= ped then return nil end
+    local model = GetEntityModel(veh)
+    for _, v in ipairs(Config.Vehicles) do
+        if model == joaat(v.model) then return veh end
     end
-end)
+end
 
-RegisterNetEvent('qb-busjob:client:DoBusNpc', function()
-    if whitelistedVehicle() then
-        if not NpcData.Active then
-            local Gender = math.random(1, #Config.NpcSkins)
-            local PedSkin = math.random(1, #Config.NpcSkins[Gender])
-            local model = Config.NpcSkins[Gender][PedSkin]
-            RequestModel(model)
-            while not HasModelLoaded(model) do
-                Wait(0)
-            end
-            NpcData.Npc = CreatePed(3, model, Config.NPCLocations.Locations[route].x, Config.NPCLocations.Locations[route].y, Config.NPCLocations.Locations[route].z - 0.98, Config.NPCLocations.Locations[route].w, false, true)
-            PlaceObjectOnGroundProperly(NpcData.Npc)
-            FreezeEntityPosition(NpcData.Npc, true)
-            if NpcData.NpcBlip ~= nil then
-                RemoveBlip(NpcData.NpcBlip)
-            end
-            QBCore.Functions.Notify(Lang:t('info.goto_busstop'), 'primary')
-            NpcData.NpcBlip = AddBlipForCoord(Config.NPCLocations.Locations[route].x, Config.NPCLocations.Locations[route].y, Config.NPCLocations.Locations[route].z)
-            SetBlipColour(NpcData.NpcBlip, 3)
-            SetBlipRoute(NpcData.NpcBlip, true)
-            SetBlipRouteColour(NpcData.NpcBlip, 3)
-            NpcData.LastNpc = route
-            NpcData.Active = true
-            local inRange = false
-            local PolyZone = CircleZone:Create(vector3(Config.NPCLocations.Locations[route].x,
-                Config.NPCLocations.Locations[route].y, Config.NPCLocations.Locations[route].z), 5, {
-                name = "busjobdeliver",
-                useZ = true,
-                -- debugPoly=true
-            })
-            PolyZone:onPlayerInOut(function(isPointInside)
-                if isPointInside then
-                    inRange = true
-                    exports["qb-core"]:DrawText(Lang:t('info.busstop_text'), 'rgb(220, 20, 60)')
-                    CreateThread(function()
-                        repeat
-                            Wait(5)
-                            if IsControlJustPressed(0, 38) then
-                                local ped = PlayerPedId()
-                                local veh = GetVehiclePedIsIn(ped, 0)
-                                local maxSeats, freeSeat = GetVehicleMaxNumberOfPassengers(veh)
+-- ── Route ──────────────────────────────────────────────────────────────────
 
-                                for i = maxSeats - 1, 0, -1 do
-                                    if IsVehicleSeatFree(veh, i) then
-                                        freeSeat = i
-                                        break
-                                    end
-                                end
+local route = nil -- { stop, blip, waiting = ped at the stop, riding = ped on the bus }
 
-                                ClearPedTasksImmediately(NpcData.Npc)
-                                FreezeEntityPosition(NpcData.Npc, false)
-                                TaskEnterVehicle(NpcData.Npc, veh, -1, freeSeat, 1.0, 0)
-                                QBCore.Functions.Notify(Lang:t('info.goto_busstop'), 'primary')
-                                if NpcData.NpcBlip ~= nil then
-                                    RemoveBlip(NpcData.NpcBlip)
-                                end
-                                GetDeliveryLocation()
-                                NpcData.NpcTaken = true
-                                TriggerServerEvent('qb-busjob:server:NpcPay')
-                                exports["qb-core"]:HideText()
-                                PolyZone:destroy()
-                                break
-                            end
-                        until not inRange
-                    end)
-                else
-                    exports["qb-core"]:HideText()
-                    inRange = false
-                end
-            end)
-        else
-            QBCore.Functions.Notify(Lang:t('error.already_driving_bus'), 'error')
-        end
+local function deletePed(ped, later)
+    if not ped or not DoesEntityExist(ped) then return end
+    if later then
+        SetEntityAsNoLongerNeeded(ped)
+        SetTimeout(60000, function() if DoesEntityExist(ped) then DeleteEntity(ped) end end)
     else
-        QBCore.Functions.Notify(Lang:t('error.not_in_bus'), 'error')
+        DeleteEntity(ped)
+    end
+end
+
+local function randomSkin()
+    local group = Config.NpcSkins[math.random(1, #Config.NpcSkins)]
+    return group[math.random(1, #group)]
+end
+
+local function endRoute()
+    if not route then return end
+    Util.RemoveBlip(route.blip)
+    deletePed(route.waiting)
+    deletePed(route.riding)
+    route = nil
+    exports['vanta-core']:HideText()
+end
+
+--- Shows the next stop with someone waiting at it.
+local function setStop(index)
+    Util.RemoveBlip(route.blip)
+    route.stop = index
+    local s = Config.Stops[index]
+    route.blip = Util.RouteBlip(s)
+    local model = Util.LoadModel(randomSkin())
+    if model then
+        route.waiting = CreatePed(3, model, s.x, s.y, s.z - 0.98, s.w, false, true)
+        PlaceObjectOnGroundProperly(route.waiting)
+        FreezeEntityPosition(route.waiting, true)
+        SetBlockingOfNonTemporaryEvents(route.waiting, true)
+        SetModelAsNoLongerNeeded(model)
+    end
+    Util.Notify(Lang:t('info.goto_busstop'), 'primary')
+end
+
+local function arrive(veh)
+    local result = Core.Functions.TriggerCallback('vanta-busjob:server:ArriveStop')
+    if not result or not route then return end
+    -- the last passenger gets off, the one waiting gets on
+    if route.riding and DoesEntityExist(route.riding) then
+        TaskLeaveVehicle(route.riding, veh, 0)
+        deletePed(route.riding, true)
+    end
+    route.riding = nil
+    if route.waiting and DoesEntityExist(route.waiting) then
+        local seat = -1
+        for i = GetVehicleMaxNumberOfPassengers(veh) - 1, 0, -1 do
+            if IsVehicleSeatFree(veh, i) then seat = i break end
+        end
+        FreezeEntityPosition(route.waiting, false)
+        if seat >= 0 then TaskEnterVehicle(route.waiting, veh, -1, seat, 1.0, 1, 0) end
+        route.riding = route.waiting
+    end
+    route.waiting = nil
+    Util.Notify(Lang:t('success.dropped_off', { value = result.pay }), 'success')
+    setStop(result.next)
+end
+
+local function routeLoop()
+    local shown = false
+    while route do
+        local s = Config.Stops[route.stop]
+        local dist = #(GetEntityCoords(PlayerPedId()) - vector3(s.x, s.y, s.z))
+        if dist < 40.0 then
+            local veh = inBus()
+            local near = veh ~= nil and dist < Config.StopDistance - 2.0
+            if near ~= shown then
+                shown = near
+                if near then exports['vanta-core']:DrawText(Lang:t('info.busstop_text'), 'left') else exports['vanta-core']:HideText() end
+            end
+            if near and IsControlJustPressed(0, 38) then
+                exports['vanta-core']:HideText()
+                shown = false
+                arrive(veh)
+            end
+            Wait(0)
+        else
+            if shown then exports['vanta-core']:HideText() shown = false end
+            Wait(500)
+        end
+    end
+end
+
+local function startRoute(stop)
+    endRoute()
+    route = {}
+    setStop(stop)
+    CreateThread(routeLoop)
+end
+
+-- ── Depot ──────────────────────────────────────────────────────────────────
+
+local function openGarage()
+    if not isDriver() or not onDuty then return Util.Notify(Lang:t('error.not_on_duty'), 'error') end
+    local items = {}
+    for _, v in ipairs(Config.Vehicles) do items[#items + 1] = { label = v.label, sub = Lang:t('menu.deposit', { value = Config.Deposit }) } end
+    Util.OpenMenu(Lang:t('menu.bus_header'), items, function(index)
+        local result = Core.Functions.TriggerCallback('vanta-busjob:server:TakeBus', index)
+        if not result then return end
+        Util.SetupVehicle(result.net)
+        startRoute(result.stop)
+    end)
+end
+
+local function depotAction()
+    if inBus() then
+        TriggerServerEvent('vanta-busjob:server:ReturnBus')
+        endRoute()
+    else
+        openGarage()
+    end
+end
+
+-- Old name (the route now starts when you take a bus)
+RegisterNetEvent('qb-busjob:client:DoBusNpc', function()
+    if not route then Util.Notify(Lang:t('error.not_in_bus'), 'error') end
+end)
+
+local prompt = nil
+
+CreateThread(function()
+    while true do
+        if prompt then
+            if IsControlJustPressed(0, 38) then CreateThread(prompt) end
+            Wait(0)
+        else
+            Wait(250)
+        end
     end
 end)
 
--- Threads
 CreateThread(function()
-    local inRange = false
-    local PolyZone = CircleZone:Create(vector3(Config.Location.x, Config.Location.y, Config.Location.z), 5, {
-        name = "busMain",
-        useZ = true,
-        debugPoly = false
-    })
-    PolyZone:onPlayerInOut(function(isPointInside)
-        local inVeh = whitelistedVehicle()
-        if PlayerData.job.name == "bus" then
-            if isPointInside then
-                inRange = true
-                CreateThread(function()
-                    repeat
-                        Wait(5)
-                        if not inVeh then
-                            exports["qb-core"]:DrawText(Lang:t('info.busstop_text'), 'left')
-                            if IsControlJustReleased(0, 38) then
-                                busGarage()
-                                exports["qb-core"]:HideText()
-                                break
-                            end
-                        else
-                            exports["qb-core"]:DrawText(Lang:t('info.bus_stop_work'), 'left')
-                            if IsControlJustReleased(0, 38) then
-                                if (not NpcData.Active or NpcData.Active and NpcData.NpcTaken == false) then
-                                    if IsPedInAnyVehicle(PlayerPedId(), false) then
-                                        BusData.Active = false;
-                                        DeleteVehicle(GetVehiclePedIsIn(PlayerPedId()))
-                                        RemoveBlip(NpcData.NpcBlip)
-                                        exports["qb-core"]:HideText()
-                                        resetNpcTask()
-                                        break
-                                    end
-                                else
-                                    QBCore.Functions.Notify(Lang:t('error.drop_off_passengers'), 'error')
-                                end
-                            end
-                        end
-                    until not inRange
-                end)
-            else
-                exports["qb-core"]:HideText()
-                inRange = false
+    local c = Config.Location
+    -- the depot works from the driver's seat too (to return the bus), so it's always an [E] prompt;
+    -- the text follows whether you're in a bus (you're warped into a new one right here)
+    local inside = false
+    Zones.AddBox(c, 10.0, 10.0, { heading = c.w, minZ = c.z - 3, maxZ = c.z + 4 }, function()
+        if not isDriver() then return end
+        inside = true
+        prompt = depotAction
+        CreateThread(function()
+            local shown
+            while inside do
+                local bus = inBus() ~= nil
+                if bus ~= shown then
+                    shown = bus
+                    exports['vanta-core']:DrawText(Lang:t(bus and 'info.bus_stop_work' or 'info.bus_job_vehicles'), 'left')
+                end
+                Wait(500)
             end
-        end
+        end)
+    end, function()
+        inside = false
+        prompt = nil
+        exports['vanta-core']:HideText()
     end)
+
+    if Config.UseTarget then
+        while GetResourceState('vanta-target') ~= 'started' do Wait(100) end
+        exports['vanta-target']:AddBoxZone('vanta_bus_depot', vector3(c.x, c.y, c.z), 3.0, 3.0, { name = 'vanta_bus_depot', heading = c.w, minZ = c.z - 2, maxZ = c.z + 2 }, {
+            options = { { icon = 'fas fa-bus', label = Lang:t('menu.bus_header'), action = openGarage, canInteract = function() return isDriver() and onDuty end } },
+            distance = 3.0,
+        })
+    end
+end)
+
+AddEventHandler('onResourceStop', function(resource)
+    if resource ~= GetCurrentResourceName() then return end
+    endRoute()
+    if Config.UseTarget and GetResourceState('vanta-target') == 'started' then exports['vanta-target']:RemoveZone('vanta_bus_depot') end
 end)

@@ -1,0 +1,20 @@
+/* vanta-busjob: the bus menu. Components come from vanta.css. */
+html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+.is-hidden { display: none !important; }
+
+/* ── list menu: right side ── */
+.bus-menu { position: fixed; right: 4vw; top: 50%; transform: translateY(-50%); }
+.bus-menu__card { width: 320px; padding: 14px; background: rgba(8, 9, 12, 0.9); }
+.bus-menu__head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.bus-menu__head h3 { margin: 0; font: 700 15px/1 var(--v-font); }
+.bus-menu__close { display: grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 8px; background: rgba(255, 255, 255, 0.06); color: var(--v-text-2); cursor: pointer; font: 700 14px/1 var(--v-font); }
+.bus-menu__close:hover { color: var(--v-text); background: rgba(255, 255, 255, 0.12); }
+.bus-menu__list { display: grid; gap: 6px; max-height: 60vh; overflow: auto; }
+.bus-menu__item {
+    display: grid; gap: 3px; padding: 11px 12px; text-align: left; border: 0; border-radius: 10px; cursor: pointer;
+    font: 600 14px/1.2 var(--v-font); color: var(--v-text); background: rgba(255, 255, 255, 0.05);
+    box-shadow: 0 0 0 1px var(--v-border);
+}
+.bus-menu__item:hover { background: var(--v-accent-soft); box-shadow: 0 0 0 1px var(--v-accent-line); }
+.bus-menu__item small { font-weight: 500; font-size: 12px; color: var(--v-text-3); }
+.bus-menu__empty { margin: 8px 0; color: var(--v-text-3); font: 500 13px var(--v-font); }

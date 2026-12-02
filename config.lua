@@ -1,21 +1,36 @@
-Config = Config or {}
+Config = {}
+Config.UseTarget = GetConvar('UseTarget', 'true') ~= 'false' and GetResourceState('vanta-target') ~= 'missing' -- vanta-target interactions (on by default; `setr UseTarget false` in server.cfg for [E] prompts)
+Config.Job = 'bus'                  -- Job that drives the bus route
 
-Config.AllowedVehicles = {
-    [1] = {model = `bus`, label = Lang:t('info.bus')},
+-- ── Depot ──────────────────────────────────────────────────────────────────
+Config.Location = vector4(462.22, -641.15, 28.45, 175.0) -- Take a bus here (it spawns here) and bring it back to stop working
+Config.DepotDistance = 8.0          -- How close to the depot you must be to take or return a bus (server check)
+Config.Deposit = 100                -- Taken (cash, then bank) for a bus, given back when you return it. 0 = none
+Config.Vehicles = {                 -- Buses you can take (spawned by the server)
+    { model = 'bus', label = 'Standard Bus' },
 }
 
-Config.Location = vector4(462.22, -641.15, 28.45, 175.0)
+-- ── Route (the server checks each stop in order and pays) ──────────────────
+Config.Pay = {
+    Min = 15, Max = 25,             -- Per stop (rolled by the server)
+    BonusChance = 36,               -- Percent chance of a bigger fare...
+    BonusMin = 10, BonusMax = 20,   -- ...this much extra
+}
+Config.StopDistance = 10.0          -- How close the bus must be to the stop (server check)
+Config.MinStopSeconds = 10          -- At least this long between two stops
+Config.MaxAverageSpeed = 35.0       -- m/s: a leg faster than straight-line distance / this is refused (teleports)
+Config.MaxStopsPerHour = 40         -- Paid stops per player per hour
 
-Config.NPCLocations = {
-    Locations = {
-        vector4(304.36, -764.56, 29.31, 252.09),
-        vector4(-110.31, -1686.29, 29.31, 223.84),
-        vector4(-712.83, -824.56, 23.54, 194.7),
-        vector4(-692.63, -670.44, 30.86, 61.84),
-        vector4(-250.14, -886.78, 30.63, 8.67),
-    }
+-- The route, in order (it loops)
+Config.Stops = {
+    vector4(304.36, -764.56, 29.31, 252.09),
+    vector4(-110.31, -1686.29, 29.31, 223.84),
+    vector4(-712.83, -824.56, 23.54, 194.7),
+    vector4(-692.63, -670.44, 30.86, 61.84),
+    vector4(-250.14, -886.78, 30.63, 8.67),
 }
 
+-- Passenger looks
 Config.NpcSkins = {
     [1] = {
         `a_f_m_skidrow_01`,
